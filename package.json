@@ -1,0 +1,18 @@
+{
+  "name": "loopy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Slack bot that creates Jira tickets and pings @claude on GitHub",
+  "main": "src/index.js",
+  "scripts": {
+    "start:local": "node src/local.js",
+    "build": "sam build",
+    "deploy": "sam deploy --guided"
+  },
+  "dependencies": {
+    "@slack/bolt": "^3.21.4"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,69 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Loopy - Slack bot that files Jira tickets and pings @claude on GitHub
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 15
+    MemorySize: 256
+
+Parameters:
+  SlackBotToken:
+    Type: String
+    NoEcho: true
+  SlackSigningSecret:
+    Type: String
+    NoEcho: true
+  JiraBaseUrl:
+    Type: String
+  JiraEmail:
+    Type: String
+  JiraApiToken:
+    Type: String
+    NoEcho: true
+  JiraProjectKey:
+    Type: String
+  GithubToken:
+    Type: String
+    NoEcho: true
+    Default: ''
+  GithubOwner:
+    Type: String
+    Default: ''
+  GithubRepo:
+    Type: String
+    Default: ''
+  UserMapJson:
+    Type: String
+    Default: '{}'
+
+Resources:
+  LoopyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/index.handler
+      Environment:
+        Variables:
+          SLACK_BOT_TOKEN: !Ref SlackBotToken
+          SLACK_SIGNING_SECRET: !Ref SlackSigningSecret
+          JIRA_BASE_URL: !Ref JiraBaseUrl
+          JIRA_EMAIL: !Ref JiraEmail
+          JIRA_API_TOKEN: !Ref JiraApiToken
+          JIRA_PROJECT_KEY: !Ref JiraProjectKey
+          GITHUB_TOKEN: !Ref GithubToken
+          GITHUB_OWNER: !Ref GithubOwner
+          GITHUB_REPO: !Ref GithubRepo
+          USER_MAP_JSON: !Ref UserMapJson
+      Events:
+        SlackEvents:
+          Type: Api
+          Properties:
+            Path: /slack/events
+            Method: post
+
+Outputs:
+  SlackEventsUrl:
+    Description: Configure this URL in Slack as the Events Request URL.
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/slack/events"
