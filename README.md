@@ -1,48 +1,73 @@
 # eyes / loopy
 
-A Slack bot that files Jira tickets and kicks off Claude on GitHub.
+A Slack bot that files Jira tickets and kicks off Claude on GitHub. Two
+ways to file a ticket: **explicit @-mention**, or **auto-classification**
+of messages in customer channels.
 
 ## How it works
 
-In any channel where the bot is installed:
+### Manual (works in any channel the bot is in)
 
 ```
 @loopy @gopi #bug Login button is dead on Safari
 ```
 
-The bot:
+Parses the first `@user` mention as the assignee, the first `#tag`
+(`#bug`, `#feature`, `#task`) as the issue type, and the rest as the
+summary.
 
-1. Parses the first `@user` mention as the assignee and the first `#tag`
-   (`#bug`, `#feature`, `#task`) as the issue type.
-2. Creates a Jira issue in `JIRA_PROJECT_KEY` with the rest of the line as
-   the summary, assigned to the matched user.
-3. Mirrors it to a GitHub issue and `@claude`-mentions it so the
-   [Claude Code GitHub Action](https://github.com/anthropics/claude-code-action)
+### Auto (in monitored customer channels)
+
+Every top-level message in a monitored channel is sent to a Claude Haiku
+classifier. If it scores as a bug/feature with confidence ≥
+`AUTO_FILE_THRESHOLD` (default `0.85`), the bot files it automatically
+and posts the link in-thread.
+
+Channels are monitored when **either**:
+
+- The channel name starts with `MONITOR_CHANNEL_PREFIX` (e.g.
+  `carbon-acme`, `carbon-foo` — set this to `carbon-`), **or**
+- The channel ID is in the comma-separated `MONITOR_CHANNELS` allowlist.
+
+If the classifier misses one, `@loopy …` still works as the manual
+fallback.
+
+### What happens after a ticket is filed
+
+1. Jira issue created in `JIRA_PROJECT_KEY` (assigned if a user was
+   resolvable).
+2. Mirror GitHub issue created with `@claude` mentioned in the body, so
+   the [Claude Code GitHub Action](https://github.com/anthropics/claude-code-action)
    picks it up and starts working.
-4. Replies in-thread with the Jira and GitHub links.
+3. Bot replies in-thread with the Jira + GitHub links.
 
 ## Architecture
 
 ```
-Slack  ──app_mention──►  API Gateway  ──►  Lambda (Bolt)
-                                              │
-                                              ├──► Jira REST  (create issue)
-                                              └──► GitHub API (create issue, @claude)
-                                                                 │
-                                                                 └──► Claude Code Action
+Slack  ──app_mention──┐
+                      ├─► API Gateway ─► Lambda (Bolt)
+Slack  ──message─────┘                       │
+                                             ├─► Haiku classifier (auto path only)
+                                             ├─► Jira REST   (create issue)
+                                             └─► GitHub API  (create issue, @claude)
+                                                                │
+                                                                └─► Claude Code Action
 ```
 
-Single Lambda, signed Slack webhook, no DB. Slack user → Jira accountId is
-resolved by email lookup against Jira's `/user/search` endpoint, with an
-optional explicit override map (`USER_MAP_JSON`).
+Single Lambda, signed Slack webhook, no DB. Slack user → Jira accountId
+is resolved by email lookup against Jira's `/user/search` endpoint, with
+an optional explicit override map (`USER_MAP_JSON`). Channel name lookups
+are cached in-memory per warm Lambda.
 
 ## Layout
 
 | Path | What it does |
 | ---- | ------------ |
-| `src/index.js` | Lambda handler, registers the Bolt `app_mention` listener. |
-| `src/handler.js` | End-to-end flow for one mention. |
-| `src/parse.js` | Pulls `assignee`, `tag`, `title` out of the message. |
+| `src/index.js` | Lambda handler, registers `app_mention` + `message` listeners. |
+| `src/handler.js` | Shared `fileTicket()` + manual + auto entry points. |
+| `src/parse.js` | Pulls `assignee`, `tag`, `title` out of an `@loopy` mention. |
+| `src/classify.js` | Claude Haiku classifier (cached system prompt + JSON-schema output). |
+| `src/channels.js` | Channel-id → name resolver, with prefix/allowlist match. |
 | `src/jira.js` | Jira REST client (create issue, lookup user). |
 | `src/github.js` | GitHub REST client (create issue). |
 | `src/users.js` | Slack id → Jira accountId / GitHub login. |
@@ -55,10 +80,13 @@ optional explicit override map (`USER_MAP_JSON`).
 Create an app at <https://api.slack.com/apps>:
 
 - **OAuth scopes (Bot Token):** `app_mentions:read`, `chat:write`,
-  `users:read`, `users:read.email`.
-- **Event subscriptions:** subscribe the bot to `app_mention`. Set the
-  Request URL to the API Gateway URL after deploy
+  `users:read`, `users:read.email`, `channels:read`, `channels:history`,
+  `groups:history` (for private customer channels).
+- **Event subscriptions:** subscribe the bot to `app_mention` and
+  `message.channels` (and `message.groups` for private channels). Set
+  the Request URL to the API Gateway URL after deploy
   (`https://…/Prod/slack/events`).
+- Invite the bot to every customer channel you want auto-monitored.
 - Install to workspace and copy the **Bot Token** (`xoxb-…`) and
   **Signing Secret**.
 
@@ -98,9 +126,17 @@ dev stack (`sam deploy --config-env dev`).
 
 ## Notes & known limits
 
-- Slack expects an ack within 3s. Jira + GitHub create take ~1–2s
-  combined; if you start hitting timeouts, split into "ack lambda" +
-  "worker lambda" via SQS.
-- Issue type names assume Jira defaults (`Bug`, `Story`, `Task`). If your
-  project uses custom names, adjust `TYPE_MAP` in `src/parse.js`.
+- Slack expects an ack within 3s. Manual mentions (Jira + GitHub create)
+  take ~1–2s combined. Auto path adds one Haiku call (~0.5–1s) on top.
+  If you start seeing Slack retries in CloudWatch, split into "ack
+  lambda" + "worker lambda" via SQS.
+- The auto path has no dedup. Slack retries deliver the same `event_id`,
+  so a slow path could result in duplicate tickets. Mitigate via the
+  ack/worker split above when it matters.
+- Issue type names assume Jira defaults (`Bug`, `Story`, `Task`). If
+  your project uses custom names, adjust `TYPE_MAP` in `src/parse.js`
+  and the classifier `SCHEMA` enum in `src/classify.js`.
+- Pre-filter for the auto path skips: bot messages, thread replies,
+  message edits/deletes/joins, and anything under 20 chars. Tune in
+  `isClassifiable()` in `src/handler.js`.
 - The bot replies in-thread on errors so they don't get lost.

@@ -1,5 +1,5 @@
 const { App, AwsLambdaReceiver } = require('@slack/bolt');
-const { handleAppMention } = require('./handler');
+const { handleAppMention, handleAutoMessage } = require('./handler');
 
 const receiver = new AwsLambdaReceiver({
   signingSecret: process.env.SLACK_SIGNING_SECRET,
@@ -19,6 +19,14 @@ app.event('app_mention', async ({ event, client, say, logger }) => {
       thread_ts: event.thread_ts || event.ts,
       text: `Something went wrong: ${err.message}`,
     });
+  }
+});
+
+app.event('message', async ({ event, client, logger }) => {
+  try {
+    await handleAutoMessage({ event, client, logger });
+  } catch (err) {
+    logger.error(err, 'auto-message handler failed');
   }
 });
 

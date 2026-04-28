@@ -37,6 +37,19 @@ Parameters:
   UserMapJson:
     Type: String
     Default: '{}'
+  AnthropicApiKey:
+    Type: String
+    NoEcho: true
+    Default: ''
+  MonitorChannelPrefix:
+    Type: String
+    Default: ''
+  MonitorChannels:
+    Type: String
+    Default: ''
+  AutoFileThreshold:
+    Type: String
+    Default: '0.85'
 
 Resources:
   LoopyFunction:
@@ -56,6 +69,10 @@ Resources:
           GITHUB_OWNER: !Ref GithubOwner
           GITHUB_REPO: !Ref GithubRepo
           USER_MAP_JSON: !Ref UserMapJson
+          ANTHROPIC_API_KEY: !Ref AnthropicApiKey
+          MONITOR_CHANNEL_PREFIX: !Ref MonitorChannelPrefix
+          MONITOR_CHANNELS: !Ref MonitorChannels
+          AUTO_FILE_THRESHOLD: !Ref AutoFileThreshold
       Events:
         SlackEvents:
           Type: Api

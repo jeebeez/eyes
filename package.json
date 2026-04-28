@@ -10,6 +10,7 @@
     "deploy": "sam deploy --guided"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.39.0",
     "@slack/bolt": "^3.21.4"
   },
   "engines": {
